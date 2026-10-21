@@ -1,0 +1,48 @@
+servers:
+  - id: node-1
+    name: Core Web Services & Gateway
+    address: 100.92.129.59
+    connector_type: local_socket
+    ssh_user: devbox
+  - id: node-2
+    name: Infrastructure, Storage & Database
+    address: 100.99.6.15
+    connector_type: ssh
+    ssh_user: devbox
+
+applications:
+  - id: email-budget-tracker
+    display_name: Email Budget Tracker
+    management_mode: full_deploy
+    working_dir: /opt/budget-tracker
+    compose_path: docker-compose.yml
+    allowed_hosts: ["node-1"]
+    protected_containers: []
+    hostname_route: docker.finance
+    upstream_port: 8080
+
+  - id: boxbox
+    display_name: Boxbox File App
+    management_mode: full_deploy
+    working_dir: /opt/boxbox
+    compose_path: docker-compose.yml
+    allowed_hosts: ["node-2"]
+    protected_containers: []
+    hostname_route: docker.boxbox
+    upstream_port: 8080
+
+  - id: node-1-core
+    display_name: Node 1 Core Gateway Stack
+    management_mode: monitor_only
+    working_dir: /opt/stacks/core
+    compose_path: docker-compose.yml
+    allowed_hosts: ["node-1"]
+    protected_containers: ["caddy", "vaultwarden", "portainer", "watchtower", "gitea-runner"]
+
+  - id: node-2-storage
+    display_name: Node 2 Storage & DNS Stack
+    management_mode: monitor_only
+    working_dir: /opt/stacks/storage
+    compose_path: docker-compose.yml
+    allowed_hosts: ["node-2"]
+    protected_containers: ["postgres_db", "redis_cache", "pihole", "syncbox"]
