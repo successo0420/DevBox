@@ -30,6 +30,9 @@ class ApplicationRead(BaseModel):
     protected_containers: List[str]
     hostname_route: Optional[str] = None
     upstream_port: Optional[int] = None
+    status: str = "unknown"
+    last_seen_host: Optional[str] = None
+    last_checked_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
 

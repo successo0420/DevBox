@@ -1,27 +1,80 @@
 import re
+from dataclasses import dataclass, field
+from typing import Any
 
 import docker
-from typing import Any
 from docker.errors import NotFound
 
+LOCAL_SOCKET_URL = "unix:///var/run/docker.sock"
+
+
+@dataclass(frozen=True)
+class ContainerSnapshot:
+    """Lightweight, thread-safe view of a container (no live docker objects)."""
+
+    name: str
+    state: str  # running, exited, restarting, ...
+    labels: dict[str, str] = field(default_factory=dict)
+
+
 class DockerClient:
-    def __init__(self, host_address:str, ssh_user:str = "devbox", ssh_key_path:str |None = None):
+    def __init__(
+        self,
+        host_address: str,
+        ssh_user: str = "devbox",
+        ssh_key_path: str | None = None,
+        connector_type: str = "ssh",
+    ):
         self.host_address = host_address
         self.ssh_user = ssh_user
         self.ssh_key_path = ssh_key_path
-        self.base_url = f"ssh://{self.ssh_user}@{self.host_address}"
-        self.client : docker.DockerClient | None = None
-    
+        self.connector_type = connector_type
+        if connector_type == "local_socket":
+            self.base_url = LOCAL_SOCKET_URL
+        else:
+            self.base_url = f"ssh://{self.ssh_user}@{self.host_address}"
+        self.client: docker.DockerClient | None = None
+
     def connect(self):
-        """ 
-        Initializes the Docker client connection. Needs the host to have ssh key access configured
+        """
+        Initializes the Docker client connection. SSH hosts need key access
+        configured; local_socket hosts use /var/run/docker.sock.
         """
         try:
-            self.client = docker.DockerClient(base_url=self.base_url, use_ssh_client=True, timeout=10)
+            kwargs: dict[str, Any] = {"timeout": 10}
+            if self.connector_type != "local_socket":
+                kwargs["use_ssh_client"] = True
+            self.client = docker.DockerClient(base_url=self.base_url, **kwargs)
             self.client.ping()
         except docker.errors.DockerException as e:
-            raise ConnectionError(f"Failed to connect to Docker host {self.host_address}: {e}")
-    
+            raise ConnectionError(
+                f"Failed to connect to Docker host {self.host_address}: {e}"
+            )
+
+    def close(self):
+        if self.client:
+            try:
+                self.client.close()
+            finally:
+                self.client = None
+
+    def snapshot_containers(self) -> list[ContainerSnapshot]:
+        """
+        Every container (running or not) in ONE API call. Uses the low-level
+        list endpoint, which already includes State and Labels, so there is no
+        per-container inspect round-trip over SSH.
+        """
+        if not self.client:
+            self.connect()
+        return [
+            ContainerSnapshot(
+                name=(c.get("Names") or ["/unknown"])[0].lstrip("/"),
+                state=c.get("State", "unknown"),
+                labels=c.get("Labels") or {},
+            )
+            for c in self.client.api.containers(all=True)
+        ]
+
     def list_containers(self) -> list[dict[str, Any]]:
         if not self.client:
             raise ConnectionError("Docker client is not connected.")

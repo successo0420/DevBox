@@ -1,80 +1,136 @@
 import uuid
 from datetime import datetime, timezone
-from typing import List, Optional, Dict, Any
-from sqlalchemy import String, Boolean, Integer, DateTime, ForeignKey, Text
+from typing import Any, Dict, List, Optional
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from src.database.database import Base
+
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
+
 class Server(Base):
     __tablename__ = "devbox_servers"
 
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # e.g., "node-1", "node-2"
+    id: Mapped[str] = mapped_column(
+        String(64), primary_key=True
+    )  # e.g., "node-1", "node-2"
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     address: Mapped[str] = mapped_column(String(255), nullable=False)  # "100.92.129.59"
-    connector_type: Mapped[str] = mapped_column(String(32), default="ssh")  # "ssh" or "local_socket"
+    connector_type: Mapped[str] = mapped_column(
+        String(32), default="ssh"
+    )  # "ssh" or "local_socket"
     ssh_user: Mapped[str] = mapped_column(String(64), default="devbox")
     ssh_key_path: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    status: Mapped[str] = mapped_column(String(32), default="unknown")  # healthy, unreachable
-    last_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), default="unknown"
+    )  # healthy, unreachable
+    last_seen_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class Application(Base):
     __tablename__ = "devbox_applications"
 
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # e.g., "email-budget-tracker"
+    id: Mapped[str] = mapped_column(
+        String(64), primary_key=True
+    )  # e.g., "email-budget-tracker"
     display_name: Mapped[str] = mapped_column(String(128), nullable=False)
-    management_mode: Mapped[str] = mapped_column(String(32), default="monitor_only")  # "full_deploy" or "monitor_only"
+    management_mode: Mapped[str] = mapped_column(
+        String(32), default="monitor_only"
+    )  # "full_deploy" or "monitor_only"
     repository: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     branch: Mapped[str] = mapped_column(String(64), default="main")
-    working_dir: Mapped[str] = mapped_column(String(255), nullable=False)  # e.g., "/opt/budget-tracker"
+    working_dir: Mapped[str] = mapped_column(
+        String(255), nullable=False
+    )  # e.g., "/opt/budget-tracker"
     compose_path: Mapped[str] = mapped_column(String(255), default="docker-compose.yml")
     allowed_hosts: Mapped[List[str]] = mapped_column(JSONB, default=list)  # ["node-1"]
-    protected_containers: Mapped[List[str]] = mapped_column(JSONB, default=list)  # ["caddy", "vaultwarden"]
+    protected_containers: Mapped[List[str]] = mapped_column(
+        JSONB, default=list
+    )  # ["caddy", "vaultwarden"]
     health_check_url: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     hostname_route: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     upstream_port: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+    # --- runtime state, written by the startup seed / health probes ---
+    # running, degraded, stopped, not_found, unknown
+    status: Mapped[str] = mapped_column(String(32), default="unknown")
+    last_seen_host: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    last_checked_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class Deployment(Base):
     __tablename__ = "devbox_deployments"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    application_id: Mapped[str] = mapped_column(ForeignKey("devbox_applications.id"), nullable=False)
-    host_id: Mapped[str] = mapped_column(ForeignKey("devbox_servers.id"), nullable=False)
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    application_id: Mapped[str] = mapped_column(
+        ForeignKey("devbox_applications.id"), nullable=False
+    )
+    host_id: Mapped[str] = mapped_column(
+        ForeignKey("devbox_servers.id"), nullable=False
+    )
     commit_or_digest: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     requested_by: Mapped[str] = mapped_column(String(64), nullable=False)
-    status: Mapped[str] = mapped_column(String(32), default="queued")  # queued, running, healthy, failed, rolled_back
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), default="queued"
+    )  # queued, running, healthy, failed, rolled_back
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
+    finished_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     rollback_of: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
 
 
 class Job(Base):
     __tablename__ = "devbox_jobs"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    type: Mapped[str] = mapped_column(String(64), nullable=False)  # "container_restart", "app_deploy"
-    status: Mapped[str] = mapped_column(String(32), default="queued")  # queued, running, completed, failed
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    type: Mapped[str] = mapped_column(
+        String(64), nullable=False
+    )  # "container_restart", "app_deploy"
+    status: Mapped[str] = mapped_column(
+        String(32), default="queued"
+    )  # queued, running, completed, failed
     progress: Mapped[int] = mapped_column(Integer, default=0)
     attempt_count: Mapped[int] = mapped_column(Integer, default=1)
     error_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
 
-    events: Mapped[List["JobEvent"]] = relationship("JobEvent", back_populates="job", cascade="all, delete-orphan")
+    events: Mapped[List["JobEvent"]] = relationship(
+        "JobEvent", back_populates="job", cascade="all, delete-orphan"
+    )
 
 
 class JobEvent(Base):
     __tablename__ = "devbox_job_events"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    job_id: Mapped[str] = mapped_column(ForeignKey("devbox_jobs.id", ondelete="CASCADE"), nullable=False)
-    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    job_id: Mapped[str] = mapped_column(
+        ForeignKey("devbox_jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    timestamp: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
     level: Mapped[str] = mapped_column(String(16), default="INFO")  # INFO, WARN, ERROR
     message: Mapped[str] = mapped_column(Text, nullable=False)
     safe_metadata: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
@@ -86,9 +142,19 @@ class AuditEvent(Base):
     __tablename__ = "devbox_audit_events"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    actor: Mapped[str] = mapped_column(String(128), nullable=False)  # e.g., "android-client"
-    action: Mapped[str] = mapped_column(String(64), nullable=False)  # "restart_container", "trigger_deploy"
-    target: Mapped[str] = mapped_column(String(128), nullable=False)  # "node-1:vaultwarden"
-    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-    result: Mapped[str] = mapped_column(String(32), nullable=False)  # "queued", "denied", "completed"
+    actor: Mapped[str] = mapped_column(
+        String(128), nullable=False
+    )  # e.g., "android-client"
+    action: Mapped[str] = mapped_column(
+        String(64), nullable=False
+    )  # "restart_container", "trigger_deploy"
+    target: Mapped[str] = mapped_column(
+        String(128), nullable=False
+    )  # "node-1:vaultwarden"
+    timestamp: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
+    result: Mapped[str] = mapped_column(
+        String(32), nullable=False
+    )  # "queued", "denied", "completed"
     request_metadata: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)

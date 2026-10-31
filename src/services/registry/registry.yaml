@@ -2,13 +2,18 @@ servers:
   - id: node-1
     name: Core Web Services & Gateway
     address: 100.92.129.59
-    connector_type: local_socket
-    ssh_user: devbox
+    connector_type: ssh
+    ssh_user: success
   - id: node-2
     name: Infrastructure, Storage & Database
     address: 100.99.6.15
     connector_type: ssh
-    ssh_user: devbox
+    ssh_user: success2
+  - id: the-hulk
+    name: Development Laptop
+    address: 192.168.1.100
+    connector_type: ssh
+    ssh_user: success
 
 applications:
   - id: email-budget-tracker
