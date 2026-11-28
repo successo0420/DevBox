@@ -1,20 +1,29 @@
-import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 import docker
 from docker.errors import NotFound
 
 LOCAL_SOCKET_URL = "unix:///var/run/docker.sock"
+MAX_LOG_LINES = 500
+MAX_LOG_BYTES = 256 * 1024
 
 
 @dataclass(frozen=True)
 class ContainerSnapshot:
-    """Lightweight, thread-safe view of a container (no live docker objects)."""
+    """Lightweight, thread-safe view of a container."""
 
     name: str
-    state: str  # running, exited, restarting, ...
+    state: str
     labels: dict[str, str] = field(default_factory=dict)
+
+
+class DockerServer(Protocol):
+    address: str
+    ssh_user: str
+    ssh_key_path: str | None
+    connector_type: str
 
 
 class DockerClient:
@@ -30,28 +39,58 @@ class DockerClient:
         self.ssh_key_path = ssh_key_path
         self.connector_type = connector_type
         if connector_type == "local_socket":
+            if ssh_key_path:
+                raise ValueError("ssh_key_path cannot be used with local_socket")
             self.base_url = LOCAL_SOCKET_URL
+        elif connector_type == "ssh":
+            if ssh_key_path:
+                raise ValueError(
+                    "Configure SSH identity files in ~/.ssh/config, not ssh_key_path"
+                )
+            self.base_url = f"ssh://{ssh_user}@{host_address}"
+        elif connector_type == "http":
+            address = (
+                host_address if "://" in host_address else f"http://{host_address}"
+            )
+            parsed = urlsplit(address)
+            try:
+                port = parsed.port
+            except ValueError as exc:
+                raise ValueError("Invalid Docker HTTP host port") from exc
+            if (
+                parsed.scheme != "http"
+                or not parsed.hostname
+                or parsed.username
+                or parsed.password
+                or parsed.path not in {"", "/"}
+                or parsed.query
+                or parsed.fragment
+                or ssh_key_path
+                or (port is not None and not 1 <= port <= 65535)
+            ):
+                raise ValueError(
+                    "http connector requires a plain HTTP host:port endpoint"
+                )
+            self.base_url = address.rstrip("/")
         else:
-            self.base_url = f"ssh://{self.ssh_user}@{self.host_address}"
+            raise ValueError(f"Unsupported Docker connector: {connector_type}")
         self.client: docker.DockerClient | None = None
 
-    def connect(self):
-        """
-        Initializes the Docker client connection. SSH hosts need key access
-        configured; local_socket hosts use /var/run/docker.sock.
-        """
+    def connect(self) -> None:
+        """Create and verify the configured Docker connection."""
         try:
             kwargs: dict[str, Any] = {"timeout": 10}
-            if self.connector_type != "local_socket":
+            if self.connector_type == "ssh":
                 kwargs["use_ssh_client"] = True
             self.client = docker.DockerClient(base_url=self.base_url, **kwargs)
             self.client.ping()
-        except docker.errors.DockerException as e:
+        except docker.errors.DockerException as exc:
+            self.close()
             raise ConnectionError(
-                f"Failed to connect to Docker host {self.host_address}: {e}"
-            )
+                f"Failed to connect to Docker host {self.host_address}"
+            ) from exc
 
-    def close(self):
+    def close(self) -> None:
         if self.client:
             try:
                 self.client.close()
@@ -59,172 +98,78 @@ class DockerClient:
                 self.client = None
 
     def snapshot_containers(self) -> list[ContainerSnapshot]:
-        """
-        Every container (running or not) in ONE API call. Uses the low-level
-        list endpoint, which already includes State and Labels, so there is no
-        per-container inspect round-trip over SSH.
-        """
+        """Read all container states and labels with one Docker API request."""
         if not self.client:
             self.connect()
         return [
             ContainerSnapshot(
-                name=(c.get("Names") or ["/unknown"])[0].lstrip("/"),
-                state=c.get("State", "unknown"),
-                labels=c.get("Labels") or {},
+                name=(container.get("Names") or ["/unknown"])[0].lstrip("/"),
+                state=container.get("State", "unknown"),
+                labels=container.get("Labels") or {},
             )
-            for c in self.client.api.containers(all=True)
+            for container in self.client.api.containers(all=True)
         ]
 
     def list_containers(self) -> list[dict[str, Any]]:
         if not self.client:
-            raise ConnectionError("Docker client is not connected.")
+            raise ConnectionError("Docker client is not connected")
         containers = self.client.containers.list(all=True)
-        return [{"id": c.id,
-                 "name": c.name,
-                 "status": c.status,
-                 "image": c.image.tags[0] if c.image.tags else c.image.short_id,
-                 "created": c.attrs.get("Created", None),
-                 "ports": c.attrs.get("NetworkSettings", {}).get("Ports", {}),
-                 } for c in containers]
-        
-    def get_bounded_logs(self, container_id: str, tail: int = 100) -> str:
-        if not self.client:
-            self.connect()
-        safe_tail = min(max(tail, 10), 100)
-        try:
-            container = self.client.containers.get(container_id)
-            return container.logs(tail=safe_tail).decode("utf-8", errors="replace")
-        except NotFound:
-            raise RuntimeError(f"Container {container_id} not found.")
-        except docker.errors.DockerException as e:
-            raise RuntimeError(f"Failed to get logs for container {container_id}: {e}")
-    
-    def restart_container(self, container_id: str, timeout: int = 10):
-        if not self.client:
-            self.connect()
-        try:
-            container = self.client.containers.get(container_id)
-            container.restart(timeout=timeout)
-        except NotFound:
-            raise RuntimeError(f"Container {container_id} not found.")
-        except docker.errors.DockerException as e:
-            raise RuntimeError(f"Failed to restart container {container_id}: {e}")
-        
-    
-    def run_command(
-        self, 
-        container_id: str,
-        command: str,
-        timeout: int = 30,
-        allowed_commands: list[str] | None = None
-    ) -> str:
-        """
-        Runs a command inside a Docker container with security validation.
-        
-        Security features:
-        - Validates container_id against container list to prevent invalid IDs
-        - Sanitizes command input to prevent shell injection
-        - Supports optional allowlist for restricted command sets
-        - Logs suspicious attempts for monitoring
-        
-        Args:
-            container_id (str): Container ID/name - will be validated
-            command (str): Command to execute in the container
-            timeout (int): Maximum seconds to wait for completion
-            allowed_commands (list[str], optional): Whitelist of allowed commands
-            
-        Returns:
-            str: Standard output from the executed command
-            
-        Raises:
-            RuntimeError: If container not found, connection failed, or invalid command
-            ValueError: If security validation fails
-        """
-        # Security: Connect if client is not ready
-        if not self.client:
-            try:
-                self.connect()
-            except ConnectionError as e:
-                raise RuntimeError(f"Docker connection failed before running command: {e}")
-        
-        # Security: Validate container_id exists in running containers
-        try:
-            container = self.client.containers.get(container_id)
-        except NotFound:
-            raise RuntimeError(f"Container {container_id} not found.")
-        except docker.errors.DockerException as e:
-            raise RuntimeError(f"Failed to get container {container_id}: {e}")
-        
-        # Security: Allowlist validation (if provided, strict mode)
-        if allowed_commands is not None:
-            for cmd in allowed_commands:
-                parts = cmd.strip().split()
-                base_cmd = parts[0] if parts else ""
-                normalized_command = command.split()[0] if command else ""
-                if base_cmd.lower() != normalized_command.lower():
-                    raise ValueError(
-                        f"Command {command} not in allowed list. "
-                        f"Allowed: {[c.strip().split()[0].lower() for c in allowed_commands]}"
-                    )
-        
-        # Security: Sanitize command - check for dangerous patterns
-        dangerous_patterns = [
-            r"/bin/(sh|bash)",      # Direct shell execution
-            r"\|\s",                 # Pipe operator (command injection)
-            r";\s",                  # Command chaining  
-            r"`[^`]+`",              # Backtick substitution
-            r'\$\([^)]+\)',         # Command substitution
-            r'((?:\|)\s)+',          # Multiple pipes
-            r'(?i)(&&|\||\&\&?)',   # OR operators
+        return [
+            {
+                "id": container.id,
+                "name": container.name,
+                "status": container.status,
+                "image": (
+                    container.image.tags[0]
+                    if container.image.tags
+                    else container.image.short_id
+                ),
+                "created": container.attrs.get("Created"),
+                "ports": container.attrs.get("NetworkSettings", {}).get("Ports", {}),
+                "labels": container.attrs.get("Config", {}).get("Labels") or {},
+            }
+            for container in containers
         ]
-        
-        sanitized = command.strip()
-        for pattern in dangerous_patterns:
-            if re.search(pattern, sanitized):
-                raise ValueError(
-                    f"Potentially malicious command detected: '{command}'. "
-                    f"Patterns like shell injection, pipe operators, or substitution are blocked."
-                )
-        
-        # Security: Check command length to prevent DoS
-        if len(sanitized) > 1024:
-            raise ValueError(
-                f"Command too long: '{sanitized}'. "
-                f"Maximum allowed length is 1024 characters."
-            )
-        
+
+    def get_bounded_logs(self, container_id: str, tail: int = 100) -> str:
+        if not 1 <= tail <= MAX_LOG_LINES:
+            raise ValueError(f"tail must be between 1 and {MAX_LOG_LINES}")
+        if not self.client:
+            self.connect()
+        stream = self.client.containers.get(container_id).logs(
+            tail=tail,
+            stream=True,
+            follow=False,
+            timestamps=True,
+        )
+        chunks = []
+        remaining = MAX_LOG_BYTES
         try:
-            # Execute the command in the container using Docker API
-            exec_spec = docker.types.ContainerExecConfig(
-                attach_stdout=True,
-                attach_stderr=True,
-                cmd=sanitized,
-                user="root",
-                tty=True
-            )
-            
-            exec_container_id = self.client.containers.get(container_id).exec_run(
-                exec_spec,
-                auto_remove=True
-            )
-            
-            # Wait for output
-            output = exec_container_id.wait(timeout=timeout)
-            status = output.get("Status", "unknown")
-            
-            if status not in ("Completed", "Exited"):
-                raise RuntimeError(f"Container exited with code {output.get('ExitCode', -1)}")
-            
-            stdout = exec_container_id.stdout.decode("utf-8", errors="replace")
-            stderr = exec_container_id.stderr.decode("utf-8", errors="replace")
-            
-            if stderr:
-                raise RuntimeError(f"Docker container returned stderr:\n{stderr}")
-            
-            return stdout
-            
-        except docker.errors.DockerException as e:
-            raise RuntimeError(f"Failed to execute command in container {container_id}: {e}")
-        except re.error as e:
-            raise ValueError(f"Invalid regex pattern for security check: {e}")
-        
+            for chunk in stream:
+                chunks.append(chunk[:remaining])
+                remaining -= len(chunks[-1])
+                if remaining == 0:
+                    break
+        finally:
+            stream.close()
+        return b"".join(chunks).decode("utf-8", errors="replace")
+
+    def restart_container(self, container_id: str, timeout: int = 10) -> None:
+        if not self.client:
+            self.connect()
+        try:
+            self.client.containers.get(container_id).restart(timeout=timeout)
+        except NotFound:
+            raise RuntimeError("Container not found") from None
+        except docker.errors.DockerException as exc:
+            raise RuntimeError("Docker restart failed") from exc
+
+
+def client_for(server: DockerServer) -> DockerClient:
+    """Create the Docker client using the server's declared connector."""
+    return DockerClient(
+        host_address=server.address,
+        ssh_user=server.ssh_user,
+        ssh_key_path=server.ssh_key_path,
+        connector_type=server.connector_type,
+    )

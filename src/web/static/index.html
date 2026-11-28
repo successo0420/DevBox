@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>DevBox API Explorer</title>
+    <link rel="stylesheet" href="/__dev/style.css">
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="eyebrow">LOCAL DEVELOPMENT TOOL</p>
+        <h1>DevBox API Explorer</h1>
+        <p class="subtle">A lightweight console for exercising the API contract.</p>
+      </header>
+
+      <section class="card credentials" aria-labelledby="connection-title">
+        <h2 id="connection-title">Connection</h2>
+        <label for="token">Bearer token</label>
+        <div class="row">
+          <input id="token" type="password" autocomplete="off" spellcheck="false"
+                 placeholder="Paste a DevBox API token">
+          <button id="connect" type="button">Use for this tab</button>
+        </div>
+        <p class="hint">The token stays in this tab's session memory and is only sent in the Authorization header.</p>
+        <p id="connection-status" class="status" role="status">Not connected</p>
+      </section>
+
+      <section class="card" aria-labelledby="request-title">
+        <div class="section-heading">
+          <div>
+            <h2 id="request-title">Request</h2>
+            <p class="hint">Requests are restricted to this origin. Mutations need an explicit confirmation.</p>
+          </div>
+          <button id="refresh" class="secondary" type="button">Reload endpoints</button>
+        </div>
+        <div class="request-line">
+          <select id="method" aria-label="HTTP method">
+            <option>GET</option><option>POST</option><option>PUT</option>
+            <option>PATCH</option><option>DELETE</option>
+          </select>
+          <input id="path" aria-label="Request path" value="/api/v1/servers">
+          <button id="send" type="button">Send</button>
+        </div>
+        <label for="body">JSON request body</label>
+        <textarea id="body" rows="5" spellcheck="false" placeholder='{"example":"value"}'></textarea>
+        <label class="confirm">
+          <input id="confirm-mutation" type="checkbox">
+          I understand this request may change server state
+        </label>
+        <div class="quick-links" id="quick-links" aria-label="Common endpoints"></div>
+      </section>
+
+      <section class="card response" aria-labelledby="response-title">
+        <div class="section-heading">
+          <h2 id="response-title">Response</h2>
+          <span id="response-meta" class="subtle">No request sent</span>
+        </div>
+        <pre id="result" aria-live="polite">Responses will appear here.</pre>
+      </section>
+      <footer>Keep the API bound to loopback while using this tool. Do not enable it on an untrusted network.</footer>
+    </main>
+    <script src="/__dev/app.js" defer></script>
+  </body>
+</html>
