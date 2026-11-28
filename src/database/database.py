@@ -1,23 +1,21 @@
-import os
+from functools import lru_cache
 from typing import Generator
 
-from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
-load_dotenv()
+from src.config import get_settings
 
-# Default points to Node 2's Tailscale IP and your general_storage database
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-)
+@lru_cache(maxsize=1)
+def get_engine():
+    database_url = get_settings().database_url
+    if not database_url:
+        raise RuntimeError("DATABASE_URL must be configured")
+    return create_engine(database_url, pool_pre_ping=True, pool_size=5, max_overflow=10)
 
-# pool_pre_ping=True automatically recovers connections if the Tailscale tunnel blips
-engine = create_engine(
-    DATABASE_URL, pool_pre_ping=True, pool_size=5, max_overflow=10, echo=False
-)
 
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+def SessionLocal():
+    return sessionmaker(autocommit=False, autoflush=False, bind=get_engine())()
 
 
 class Base(DeclarativeBase):

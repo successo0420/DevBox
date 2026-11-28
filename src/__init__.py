@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from devbox!")
+"""DevBox API and node-agent package."""

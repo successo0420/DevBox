@@ -1,6 +1,6 @@
 import re
 from typing import List, Dict, Optional, Generator
-from clients.docker_client import DockerClient
+from src.clients.docker_client import DockerClient
 
 # Regex patterns to automatically redact tokens, passwords, and keys before sending to phone or Ollama
 SECRET_PATTERNS = [
@@ -71,7 +71,7 @@ class LogService:
         docker_client: DockerClient,
         container_id: str
     ) -> Generator[str, None, None]:
-        """Streams live logs via Server-Sent Events (SSE) for the Android app."""
+        """Streams live logs via Server-Sent Events (SSE) for API clients."""
         container = docker_client.client.containers.get(container_id)
         for line in container.logs(stream=True, follow=True, tail=50, timestamps=True):
             decoded = line.decode("utf-8", errors="replace").strip()

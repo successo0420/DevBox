@@ -8,16 +8,22 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
-    "docker>=7.2.0",
-    "fastapi[standard]>=0.143.3",
+    "alembic>=1.20.1",
+    "docker[ssh]>=7.2.0",
+    "fastapi>=0.143.3",
     "psycopg2-binary>=2.9.13",
     "pydantic>=2.14.1",
     "pydantic-settings>=2.16.0",
     "pyyaml>=6.0.3",
-    "redis>=8.1.0",
     "sqlalchemy>=2.1.5",
     "uvicorn[standard]>=0.54.0",
 ]
 
 [tool.uv]
 package = false
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=9.2.0",
+]

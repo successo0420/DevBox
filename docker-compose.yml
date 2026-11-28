@@ -1,22 +1,8 @@
-version: "3.8"
-
 services:
   devbox-api:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: devbox-api
-    restart: unless-stopped
+    build: .
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8085:8085"
     environment:
-      # Connects directly to the 'postgres_db' container on the shared network
-      - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres_db:5432/general_storage
-      - REDIS_URL=redis://redis:6379/0
-      - ENVIRONMENT=production
-    networks:
-      - cloud-net
-
-networks:
-  cloud-net:
-    external: true
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL to a PostgreSQL connection URL}
+      DEVBOX_CORS_ORIGINS: ${DEVBOX_CORS_ORIGINS:-}
